@@ -667,6 +667,7 @@ export class DicefestArkanoidElement extends HTMLElement {
 
     this.game.registry.set('assetBase', this.getAssetBase());
     this.game.registry.set('skinId', this.activeSkinId);
+    this.game.registry.set('stageEl', stageWrap);
 
     this.game.events.on('arkanoid-ready', (scene) => {
       this.scene = scene;

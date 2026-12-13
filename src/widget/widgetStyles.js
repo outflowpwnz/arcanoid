@@ -18,7 +18,6 @@ export const WIDGET_STYLES = /* css */ `
 
   :host([open]) {
     pointer-events: auto;
-    touch-action: none;
   }
 
   *, *::before, *::after {
@@ -492,6 +491,7 @@ export const WIDGET_STYLES = /* css */ `
     align-items: center;
     justify-content: center;
     overflow: hidden;
+    touch-action: none;
   }
 
   #phaser-mount canvas {
@@ -500,6 +500,7 @@ export const WIDGET_STYLES = /* css */ `
     display: block;
     max-width: 100% !important;
     max-height: 100% !important;
+    touch-action: none;
   }
 
   /* Full-stage Overlays (Start & Game Over) */
@@ -842,6 +843,8 @@ export const WIDGET_STYLES = /* css */ `
   .chars-list,
   .rating-list,
   .howto-scroll {
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
     scrollbar-color: #5b45b8 rgba(12, 9, 28, 0.35);
   }

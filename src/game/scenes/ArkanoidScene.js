@@ -37,6 +37,8 @@ export class ArkanoidScene extends Phaser.Scene {
     this.pointerTargetX = null;
     this.pointerActive = false;
     this.pointerDownPos = null;
+    this.activeTouchPointerId = null;
+    this.domInputCleanup = null;
     this.runStartedAt = 0;
     this.widgetPaused = false;
     this.userPaused = false;
@@ -313,36 +315,181 @@ export class ArkanoidScene extends Phaser.Scene {
       }
     });
 
-    this.input.on('pointerdown', (pointer) => {
-      if (this.isEffectivelyPaused()) return;
-      this.pointerActive = true;
-      this.pointerTargetX = pointer.x;
-      this.pointerDownPos = { x: pointer.x, y: pointer.y, time: this.time.now };
-    });
+    // Use native DOM pointer + touch listeners directly inside Shadow DOM so mobile swipes
+    // and mouse movement never break due to Phaser's window-level event.target retargeting.
+    const canvas = this.game && this.game.canvas;
+    const stageEl = this.registry.get('stageEl') || (canvas && canvas.parentElement) || canvas;
+    if (!stageEl || !canvas) return;
 
-    this.input.on('pointermove', (pointer) => {
-      if (this.isEffectivelyPaused()) return;
-      if (pointer.pointerType === 'mouse' || pointer.isDown) {
-        this.pointerTargetX = pointer.x;
+    const toGameCoords = (clientX, clientY) => {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+      return {
+        x: ((clientX - rect.left) / w) * GAME_WIDTH,
+        y: ((clientY - rect.top) / h) * ARENA.bottom,
+      };
+    };
+
+    const isInteractivePlayfieldEvent = (evt) => {
+      if (this.isEffectivelyPaused()) return false;
+      if (this.phase !== 'serving' && this.phase !== 'playing' && this.phase !== 'hurt-recover') {
+        return false;
       }
-    });
+      const t = evt.target;
+      if (t instanceof Element && t.closest('.overlay')) {
+        return false;
+      }
+      return true;
+    };
 
-    this.input.on('pointerup', (pointer) => {
+    const onPointerDown = (evt) => {
+      if (!isInteractivePlayfieldEvent(evt)) return;
+      if (evt.pointerType === 'mouse' && evt.button !== 0) return;
+
+      const pos = toGameCoords(evt.clientX, evt.clientY);
+      this.pointerActive = true;
+      this.pointerTargetX = pos.x;
+      this.pointerDownPos = {
+        x: pos.x,
+        y: pos.y,
+        time: performance.now(),
+        pointerType: evt.pointerType || 'mouse',
+      };
+
+      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
+        this.activeTouchPointerId = evt.pointerId;
+        if (typeof stageEl.setPointerCapture === 'function') {
+          try {
+            stageEl.setPointerCapture(evt.pointerId);
+          } catch (_err) {
+            // ignore synthetic events without active pointerId
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (evt) => {
+      if (!isInteractivePlayfieldEvent(evt)) return;
+
+      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
+        if (this.activeTouchPointerId !== null && evt.pointerId !== this.activeTouchPointerId) {
+          return;
+        }
+        const pos = toGameCoords(evt.clientX, evt.clientY);
+        this.pointerTargetX = pos.x;
+        return;
+      }
+
+      // Desktop mouse tracks cursor smoothly at the exact same speed limit as keyboard
+      const pos = toGameCoords(evt.clientX, evt.clientY);
+      this.pointerTargetX = pos.x;
+    };
+
+    const onPointerUp = (evt) => {
+      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
+        if (this.activeTouchPointerId !== null && evt.pointerId !== this.activeTouchPointerId) {
+          return;
+        }
+        this.activeTouchPointerId = null;
+        if (typeof stageEl.releasePointerCapture === 'function') {
+          try {
+            if (stageEl.hasPointerCapture && stageEl.hasPointerCapture(evt.pointerId)) {
+              stageEl.releasePointerCapture(evt.pointerId);
+            }
+          } catch (_err) {
+            // ignore
+          }
+        }
+      }
+
       if (this.isEffectivelyPaused()) {
         this.pointerActive = false;
         this.pointerDownPos = null;
         return;
       }
+
+      const pos = toGameCoords(evt.clientX, evt.clientY);
       this.pointerActive = false;
       if (this.phase === 'serving' && this.pointerDownPos) {
-        const dist = Math.hypot(pointer.x - this.pointerDownPos.x, pointer.y - this.pointerDownPos.y);
-        const elapsed = this.time.now - this.pointerDownPos.time;
-        if (dist < 28 || elapsed < 260) {
+        const dist = Math.hypot(pos.x - this.pointerDownPos.x, pos.y - this.pointerDownPos.y);
+        const elapsed = performance.now() - this.pointerDownPos.time;
+        // Tap / click launches; dragging or swiping to aim does NOT accidentally launch
+        if (dist < 24 && elapsed < 320) {
           this.launchBall();
         }
       }
       this.pointerDownPos = null;
-    });
+    };
+
+    const onPointerCancel = (evt) => {
+      if (evt.pointerId === this.activeTouchPointerId) {
+        this.activeTouchPointerId = null;
+      }
+      this.pointerActive = false;
+      this.pointerDownPos = null;
+    };
+
+    // Touch fallback & scroll/back-swipe prevention on iOS Safari / Android Chrome
+    const onTouchStart = (evt) => {
+      if (!isInteractivePlayfieldEvent(evt)) return;
+      if (evt.cancelable) evt.preventDefault();
+      const touch = evt.changedTouches && evt.changedTouches[0];
+      if (!touch) return;
+      const pos = toGameCoords(touch.clientX, touch.clientY);
+      this.pointerActive = true;
+      this.pointerTargetX = pos.x;
+      if (!this.pointerDownPos) {
+        this.pointerDownPos = { x: pos.x, y: pos.y, time: performance.now(), pointerType: 'touch' };
+      }
+    };
+
+    const onTouchMove = (evt) => {
+      if (!isInteractivePlayfieldEvent(evt)) return;
+      if (evt.cancelable) evt.preventDefault();
+      const touch = evt.touches && evt.touches[0];
+      if (!touch) return;
+      const pos = toGameCoords(touch.clientX, touch.clientY);
+      this.pointerTargetX = pos.x;
+    };
+
+    const onTouchEnd = (evt) => {
+      if (!isInteractivePlayfieldEvent(evt)) return;
+      const touch = evt.changedTouches && evt.changedTouches[0];
+      if (!touch) return;
+      const pos = toGameCoords(touch.clientX, touch.clientY);
+      if (this.phase === 'serving' && this.pointerDownPos) {
+        const dist = Math.hypot(pos.x - this.pointerDownPos.x, pos.y - this.pointerDownPos.y);
+        const elapsed = performance.now() - this.pointerDownPos.time;
+        if (dist < 24 && elapsed < 320) {
+          this.launchBall();
+        }
+      }
+      this.pointerActive = false;
+      this.pointerDownPos = null;
+    };
+
+    stageEl.addEventListener('pointerdown', onPointerDown);
+    stageEl.addEventListener('pointermove', onPointerMove);
+    stageEl.addEventListener('pointerup', onPointerUp);
+    stageEl.addEventListener('pointercancel', onPointerCancel);
+    stageEl.addEventListener('touchstart', onTouchStart, { passive: false });
+    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    stageEl.addEventListener('touchend', onTouchEnd, { passive: true });
+
+    const cleanup = () => {
+      stageEl.removeEventListener('pointerdown', onPointerDown);
+      stageEl.removeEventListener('pointermove', onPointerMove);
+      stageEl.removeEventListener('pointerup', onPointerUp);
+      stageEl.removeEventListener('pointercancel', onPointerCancel);
+      stageEl.removeEventListener('touchstart', onTouchStart);
+      stageEl.removeEventListener('touchmove', onTouchMove);
+      stageEl.removeEventListener('touchend', onTouchEnd);
+    };
+
+    this.domInputCleanup = cleanup;
+    this.events.once('shutdown', cleanup);
+    this.events.once('destroy', cleanup);
   }
 
   returnToMenu() {

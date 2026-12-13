@@ -40,7 +40,7 @@ export class PlayerEntity {
 
     this.state = 'idle';
     this.direction = 'front';
-    this.baseMoveSpeed = 490;
+    this.baseMoveSpeed = 540;
     this.moveSpeedMul = 1.0;
     this.moveSpeed = this.baseMoveSpeed;
     this.perkWidthMul = 1.0;
@@ -340,29 +340,26 @@ export class PlayerEntity {
     const minX = ARENA.left + halfSpan;
     const maxX = ARENA.right - halfSpan;
 
+    const maxStep = this.moveSpeed * dtSec;
     let vx = 0;
 
     if (left && !right) {
-      vx = -this.moveSpeed;
+      const nextX = Phaser.Math.Clamp(this.sprite.x - maxStep, minX, maxX);
+      vx = (nextX - this.sprite.x) / Math.max(dtSec, 0.001);
+      this.sprite.x = nextX;
     } else if (right && !left) {
-      vx = this.moveSpeed;
+      const nextX = Phaser.Math.Clamp(this.sprite.x + maxStep, minX, maxX);
+      vx = (nextX - this.sprite.x) / Math.max(dtSec, 0.001);
+      this.sprite.x = nextX;
     } else if (targetX !== null) {
       const clampedTarget = Phaser.Math.Clamp(targetX, minX, maxX);
       const diff = clampedTarget - this.sprite.x;
-      if (Math.abs(diff) > 1.5) {
-        // Snappy responsive tracking for mouse & touch drag
-        const nextX = Phaser.Math.Clamp(
-          this.sprite.x + Phaser.Math.Clamp(diff, -this.moveSpeed * 2.4 * dtSec, this.moveSpeed * 2.4 * dtSec),
-          minX,
-          maxX
-        );
+      if (Math.abs(diff) > 1.0) {
+        const step = Phaser.Math.Clamp(diff, -maxStep, maxStep);
+        const nextX = Phaser.Math.Clamp(this.sprite.x + step, minX, maxX);
         vx = (nextX - this.sprite.x) / Math.max(dtSec, 0.001);
         this.sprite.x = nextX;
       }
-    }
-
-    if (left || right) {
-      this.sprite.x = Phaser.Math.Clamp(this.sprite.x + vx * dtSec, minX, maxX);
     }
 
     if (Math.abs(vx) > 18) {
