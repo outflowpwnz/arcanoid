@@ -39,6 +39,7 @@ export class ArkanoidScene extends Phaser.Scene {
     this.pointerDownPos = null;
     this.runStartedAt = 0;
     this.widgetPaused = false;
+    this.userPaused = false;
     this.stats = this.createEmptyStats();
   }
 
@@ -160,6 +161,9 @@ export class ArkanoidScene extends Phaser.Scene {
         this.player.currentWidthLogical = this.player.targetWidthLogical;
         this.player.applyPaddleWidth(this.player.currentWidthLogical);
         this.attachStartingBalls();
+      }
+      if (this.isEffectivelyPaused() && this.player.sprite && this.player.sprite.anims) {
+        this.player.sprite.anims.pause();
       }
       this.emitHud();
     }
@@ -303,24 +307,32 @@ export class ArkanoidScene extends Phaser.Scene {
     });
 
     this.input.keyboard.on('keydown-SPACE', () => {
+      if (this.isEffectivelyPaused()) return;
       if (this.phase === 'serving') {
         this.launchBall();
       }
     });
 
     this.input.on('pointerdown', (pointer) => {
+      if (this.isEffectivelyPaused()) return;
       this.pointerActive = true;
       this.pointerTargetX = pointer.x;
       this.pointerDownPos = { x: pointer.x, y: pointer.y, time: this.time.now };
     });
 
     this.input.on('pointermove', (pointer) => {
+      if (this.isEffectivelyPaused()) return;
       if (pointer.pointerType === 'mouse' || pointer.isDown) {
         this.pointerTargetX = pointer.x;
       }
     });
 
     this.input.on('pointerup', (pointer) => {
+      if (this.isEffectivelyPaused()) {
+        this.pointerActive = false;
+        this.pointerDownPos = null;
+        return;
+      }
       this.pointerActive = false;
       if (this.phase === 'serving' && this.pointerDownPos) {
         const dist = Math.hypot(pointer.x - this.pointerDownPos.x, pointer.y - this.pointerDownPos.y);
@@ -334,6 +346,8 @@ export class ArkanoidScene extends Phaser.Scene {
   }
 
   returnToMenu() {
+    this.userPaused = false;
+    this.syncPauseState();
     this.phase = 'ready';
     this.pendingD20Brick = null;
     this.score = 0;
@@ -348,6 +362,8 @@ export class ArkanoidScene extends Phaser.Scene {
   }
 
   startNewRun() {
+    this.userPaused = false;
+    this.syncPauseState();
     this.score = 0;
     this.level = 1;
     this.lives = LIVES.start;
@@ -763,11 +779,33 @@ export class ArkanoidScene extends Phaser.Scene {
     });
   }
 
-  setPausedByWidget(paused) {
-    this.widgetPaused = Boolean(paused);
-    this.setAllBallsPaused(this.widgetPaused);
+  canPauseGame() {
+    return (
+      this.phase === 'serving' ||
+      this.phase === 'playing' ||
+      this.phase === 'hurt-recover' ||
+      this.phase === 'level-clear'
+    );
+  }
+
+  isEffectivelyPaused() {
+    return this.widgetPaused || this.userPaused;
+  }
+
+  syncPauseState() {
+    const paused = this.isEffectivelyPaused();
+    const keepBallsPaused = paused || this.phase === 'd20-event' || this.phase === 'level-clear';
+    this.setAllBallsPaused(keepBallsPaused);
+
+    if (this.time) {
+      this.time.paused = paused;
+    }
+    if (this.tweens) {
+      if (paused) this.tweens.pauseAll();
+      else this.tweens.resumeAll();
+    }
     if (this.player && this.player.sprite && this.player.sprite.anims) {
-      if (this.widgetPaused) {
+      if (paused) {
         this.player.sprite.anims.pause();
       } else {
         this.player.sprite.anims.resume();
@@ -775,8 +813,18 @@ export class ArkanoidScene extends Phaser.Scene {
     }
   }
 
+  setPausedByWidget(paused) {
+    this.widgetPaused = Boolean(paused);
+    this.syncPauseState();
+  }
+
+  setPausedByUser(paused) {
+    this.userPaused = Boolean(paused);
+    this.syncPauseState();
+  }
+
   update(_time, delta) {
-    if (this.widgetPaused) return;
+    if (this.isEffectivelyPaused()) return;
     const dtSec = Math.min(delta / 1000, 0.04);
 
     if (this.phase === 'd20-event' || this.phase === 'ready') {

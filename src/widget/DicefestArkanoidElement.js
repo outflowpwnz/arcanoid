@@ -46,13 +46,16 @@ export class DicefestArkanoidElement extends HTMLElement {
     this.resizeObserver = null;
     this.mounted = false;
     this.isOpen = false;
+    this.isPaused = false;
     this.activeSkinId = 'vova';
+    this.pendingSkinId = 'vova';
     this.menuScreen = 'home'; // home | characters | rating | howto
     this.newlyUnlockedInRun = [];
     this.hasUnseenUnlock = false;
     this.toastTimer = null;
     this._onLogin = null;
     this._onExit = null;
+    this._onKeyDown = this.handleGlobalKeyDown.bind(this);
     this._lastArenaH = GAME_HEIGHT;
     this._lastTouchPadH = 0;
   }
@@ -98,11 +101,13 @@ export class DicefestArkanoidElement extends HTMLElement {
     this.initAdapter();
     const progress = this.getProgressScore();
     this.activeSkinId = loadSavedSkinId(this.getAttribute('skin') || '', progress);
+    this.pendingSkinId = this.activeSkinId;
     this.renderShell();
     this.initLauncher();
     this.initPopup();
     this.bindUiEvents();
     this.refreshMenuDynamicUi();
+    window.addEventListener('keydown', this._onKeyDown);
 
     if (this.hasAttribute('open')) {
       this.open();
@@ -112,6 +117,7 @@ export class DicefestArkanoidElement extends HTMLElement {
   }
 
   disconnectedCallback() {
+    window.removeEventListener('keydown', this._onKeyDown);
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
@@ -333,9 +339,20 @@ export class DicefestArkanoidElement extends HTMLElement {
               <div class="lives-row" id="hud-lives" aria-label="Жизни"></div>
             </div>
 
-            <div class="hud-group right">
-              <span class="hud-label">Рекорд</span>
-              <span class="hud-value" id="hud-best">${ctx.bestScore}</span>
+            <div class="hud-right-wrap">
+              <div class="hud-group right">
+                <span class="hud-label">Рекорд</span>
+                <span class="hud-value" id="hud-best">${ctx.bestScore}</span>
+              </div>
+              <button
+                type="button"
+                class="hud-pause-btn"
+                id="btn-hud-pause"
+                aria-label="Пауза (Esc)"
+                title="Пауза (Esc)"
+              >
+                <span class="pause-bars" aria-hidden="true"><span></span><span></span></span>
+              </button>
             </div>
           </header>
           <div class="tempo-track" title="Темп уровня">
@@ -358,8 +375,8 @@ export class DicefestArkanoidElement extends HTMLElement {
 
                 <!-- 1. HOME MENU -->
                 <div class="menu-screen active" id="screen-home" data-screen="home">
-                  <span class="badge-tag">DICEFEST · ARKANOID</span>
-                  <h2>Dicefest Arkanoid</h2>
+                  <span class="badge-tag" id="home-badge">DICEFEST · ARKANOID</span>
+                  <h2 id="home-title">Dicefest Arkanoid</h2>
 
                   <button type="button" class="active-hero-pill" id="home-hero-pill" data-menu-nav="characters" title="Сменить персонажа">
                     <img class="hero-pill-avatar" id="home-hero-avatar" alt="" />
@@ -371,6 +388,7 @@ export class DicefestArkanoidElement extends HTMLElement {
                   </button>
 
                   <button type="button" class="btn-primary btn-play" id="btn-start">▶ Играть</button>
+                  <button type="button" class="btn-secondary btn-restart-pause" id="btn-restart-pause">↺ Начать заново</button>
 
                   <nav class="menu-nav" aria-label="Разделы игры">
                     <button type="button" class="menu-nav-btn" data-menu-nav="characters">
@@ -406,7 +424,10 @@ export class DicefestArkanoidElement extends HTMLElement {
                     <span class="sub-pill" id="chars-header-count">1/5</span>
                   </div>
                   <p class="sub-hint">Набирай очки в забегах, чтобы открывать скрытых героев с уникальными бонусами!</p>
-                  <div class="chars-list" id="chars-list"></div>
+                  <div class="chars-list" id="chars-list" role="radiogroup" aria-label="Выбор персонажа"></div>
+                  <div class="chars-footer">
+                    <button type="button" class="btn-primary" id="btn-chars-confirm">Принять</button>
+                  </div>
                 </div>
 
                 <!-- 3. RATING SECTION -->
@@ -432,7 +453,7 @@ export class DicefestArkanoidElement extends HTMLElement {
                     <div class="howto-block">
                       <div class="howto-title">Управление</div>
                       <p class="howto-text">
-                        <strong>ПК:</strong> мышь или клавиши A/D / стрелки · Пробел или клик — бросок.<br/>
+                        <strong>ПК:</strong> мышь или клавиши A/D / стрелки · Пробел или клик — бросок · Esc — пауза.<br/>
                         <strong>Телефон:</strong> веди пальцем по нижней зоне экрана · тап — бросок.
                       </p>
                     </div>
@@ -556,6 +577,13 @@ export class DicefestArkanoidElement extends HTMLElement {
 
     this.startOverlay = this.shadowRoot.getElementById('start-overlay');
     this.gameoverOverlay = this.shadowRoot.getElementById('gameover-overlay');
+    this.d20Modal = this.shadowRoot.getElementById('d20-modal');
+    this.btnHudPause = this.shadowRoot.getElementById('btn-hud-pause');
+    this.btnStart = this.shadowRoot.getElementById('btn-start');
+    this.btnRestartPause = this.shadowRoot.getElementById('btn-restart-pause');
+    this.btnCharsConfirm = this.shadowRoot.getElementById('btn-chars-confirm');
+    this.homeBadge = this.shadowRoot.getElementById('home-badge');
+    this.homeTitle = this.shadowRoot.getElementById('home-title');
 
     this.homeHeroAvatar = this.shadowRoot.getElementById('home-hero-avatar');
     this.homeHeroName = this.shadowRoot.getElementById('home-hero-name');
@@ -643,8 +671,14 @@ export class DicefestArkanoidElement extends HTMLElement {
     this.game.events.on('arkanoid-ready', (scene) => {
       this.scene = scene;
       this.scene.setPausedByWidget(!this.isOpen);
+      this.scene.setPausedByUser(this.isPaused);
       this.syncResponsiveArena();
+      this.syncPauseButtonVisibility();
       this.dispatchEvent(new CustomEvent('ready', { detail: { scene }, bubbles: true, composed: true }));
+    });
+
+    this.game.events.on('arkanoid-state', () => {
+      this.syncPauseButtonVisibility();
     });
 
     this.game.events.on('arkanoid-hud', (hud) => {
@@ -673,6 +707,7 @@ export class DicefestArkanoidElement extends HTMLElement {
     });
 
     this.game.events.on('arkanoid-gameover', async (runResult) => {
+      this.isPaused = false;
       const submission = await this.adapter.submitRun(runResult);
       const extraUnlocked = recordUnlockProgressScore(submission.bestScore);
       for (const s of extraUnlocked) {
@@ -682,6 +717,7 @@ export class DicefestArkanoidElement extends HTMLElement {
       }
       this.showGameOver(runResult, submission);
       this.refreshMenuDynamicUi();
+      this.syncPauseButtonVisibility();
       this.dispatchEvent(
         new CustomEvent('gameover', {
           detail: { ...runResult, ...submission, unlockedSkins: [...this.newlyUnlockedInRun] },
@@ -699,11 +735,92 @@ export class DicefestArkanoidElement extends HTMLElement {
     }
   }
 
+  syncPauseButtonVisibility() {
+    if (!this.btnHudPause) return;
+    const canShow =
+      Boolean(this.scene && this.scene.canPauseGame()) &&
+      !this.isPaused &&
+      !this.startOverlay.classList.contains('open') &&
+      !this.gameoverOverlay.classList.contains('open') &&
+      !(this.d20Modal && this.d20Modal.classList.contains('open'));
+    this.btnHudPause.classList.toggle('visible', canShow);
+  }
+
+  pauseGame() {
+    if (!this.isOpen || !this.scene || !this.scene.canPauseGame() || this.isPaused) return;
+    if (
+      this.gameoverOverlay.classList.contains('open') ||
+      (this.d20Modal && this.d20Modal.classList.contains('open'))
+    ) {
+      return;
+    }
+    this.isPaused = true;
+    this.scene.setPausedByUser(true);
+    this.setMenuScreen('home');
+    this.startOverlay.classList.add('open');
+    this.syncPauseButtonVisibility();
+  }
+
+  resumeGame() {
+    if (!this.isPaused) return;
+    this.isPaused = false;
+    this.startOverlay.classList.remove('open');
+    if (this.scene) {
+      this.scene.setPausedByUser(false);
+    }
+    this.refreshMenuDynamicUi();
+    this.syncPauseButtonVisibility();
+  }
+
+  startNewRunFromMenu() {
+    if (!this.scene) return;
+    this.isPaused = false;
+    this.newlyUnlockedInRun = [];
+    this.startOverlay.classList.remove('open');
+    this.gameoverOverlay.classList.remove('open');
+    this.scene.startNewRun();
+    this.refreshMenuDynamicUi();
+    this.syncPauseButtonVisibility();
+  }
+
+  handleGlobalKeyDown(evt) {
+    if (evt.key !== 'Escape' || !this.isOpen) return;
+    if (
+      this.gameoverOverlay.classList.contains('open') ||
+      (this.d20Modal && this.d20Modal.classList.contains('open'))
+    ) {
+      return;
+    }
+
+    if (!this.startOverlay.classList.contains('open')) {
+      if (this.scene && this.scene.canPauseGame()) {
+        evt.preventDefault();
+        this.pauseGame();
+      }
+      return;
+    }
+
+    if (this.menuScreen !== 'home') {
+      evt.preventDefault();
+      this.pendingSkinId = this.activeSkinId;
+      this.setMenuScreen('home');
+      return;
+    }
+
+    if (this.isPaused) {
+      evt.preventDefault();
+      this.resumeGame();
+    }
+  }
+
   setMenuScreen(screenName) {
-    this.menuScreen = screenName;
     if (screenName === 'characters') {
       this.hasUnseenUnlock = false;
+      this.pendingSkinId = this.activeSkinId;
+    } else if (this.menuScreen === 'characters' && screenName === 'home') {
+      this.pendingSkinId = this.activeSkinId;
     }
+    this.menuScreen = screenName;
     this.shadowRoot.querySelectorAll('.menu-screen').forEach((el) => {
       el.classList.toggle('active', el.dataset.screen === screenName);
     });
@@ -711,32 +828,56 @@ export class DicefestArkanoidElement extends HTMLElement {
   }
 
   bindUiEvents() {
-    const btnStart = this.shadowRoot.getElementById('btn-start');
     const btnRestart = this.shadowRoot.getElementById('btn-restart');
     const btnGoMenu = this.shadowRoot.getElementById('btn-go-menu');
     const btnExit = this.shadowRoot.getElementById('btn-exit');
 
-    btnStart.addEventListener('click', () => {
-      if (!this.scene) return;
-      this.newlyUnlockedInRun = [];
-      this.startOverlay.classList.remove('open');
-      this.scene.startNewRun();
+    this.btnStart.addEventListener('click', () => {
+      if (this.isPaused) {
+        this.resumeGame();
+      } else {
+        this.startNewRunFromMenu();
+      }
     });
 
+    if (this.btnRestartPause) {
+      this.btnRestartPause.addEventListener('click', () => {
+        this.startNewRunFromMenu();
+      });
+    }
+
+    if (this.btnHudPause) {
+      this.btnHudPause.addEventListener('click', () => {
+        this.pauseGame();
+      });
+    }
+
+    if (this.btnCharsConfirm) {
+      this.btnCharsConfirm.addEventListener('click', () => {
+        if (this.pendingSkinId && this.pendingSkinId !== this.activeSkinId) {
+          this.selectSkin(this.pendingSkinId);
+        }
+        if (this.isPaused) {
+          this.resumeGame();
+        } else {
+          this.setMenuScreen('home');
+        }
+      });
+    }
+
     btnRestart.addEventListener('click', () => {
-      if (!this.scene) return;
-      this.newlyUnlockedInRun = [];
-      this.gameoverOverlay.classList.remove('open');
-      this.scene.startNewRun();
+      this.startNewRunFromMenu();
     });
 
     btnGoMenu.addEventListener('click', () => {
+      this.isPaused = false;
       this.gameoverOverlay.classList.remove('open');
       this.setMenuScreen('home');
       this.startOverlay.classList.add('open');
       if (this.scene) {
         this.scene.returnToMenu();
       }
+      this.syncPauseButtonVisibility();
     });
 
     btnExit.addEventListener('click', () => {
@@ -762,14 +903,36 @@ export class DicefestArkanoidElement extends HTMLElement {
         return;
       }
 
+      const pickRow = target.closest('[data-pick-skin]');
+      if (pickRow) {
+        const skinId = pickRow.getAttribute('data-pick-skin');
+        if (skinId) {
+          this.pickPendingSkin(skinId);
+        }
+        return;
+      }
+
       const skinRow = target.closest('[data-select-skin]');
       if (skinRow) {
         const skinId = skinRow.getAttribute('data-select-skin');
-        if (skinId) {
-          this.selectSkin(skinId);
+        if (skinId && this.selectSkin(skinId)) {
+          const s = getSkinById(skinId);
+          this.showToast(`Выбран персонаж: ${s.name}!`, 'info');
         }
       }
     });
+  }
+
+  pickPendingSkin(skinId) {
+    const progress = this.getProgressScore();
+    const skin = getSkinById(skinId);
+    if (!isSkinUnlocked(skin, progress)) {
+      this.showToast(`Нужно ${skin.unlockScore} очков, чтобы открыть этого героя!`, 'info');
+      return false;
+    }
+    this.pendingSkinId = skin.id;
+    this.refreshMenuDynamicUi();
+    return true;
   }
 
   selectSkin(skinId) {
@@ -781,6 +944,7 @@ export class DicefestArkanoidElement extends HTMLElement {
     }
 
     this.activeSkinId = skin.id;
+    this.pendingSkinId = skin.id;
     saveSkinId(skin.id);
 
     if (this.goTitle) {
@@ -803,6 +967,21 @@ export class DicefestArkanoidElement extends HTMLElement {
     const unlockedCount = getUnlockedCount(progress);
     const totalCount = CHARACTER_SKINS.length;
 
+    // 0. Pause vs Start Menu mode
+    if (this.homeBadge) {
+      this.homeBadge.textContent = this.isPaused ? 'ПАУЗА' : 'DICEFEST · ARKANOID';
+      this.homeBadge.classList.toggle('paused', this.isPaused);
+    }
+    if (this.homeTitle) {
+      this.homeTitle.textContent = this.isPaused ? 'Игра на паузе' : 'Dicefest Arkanoid';
+    }
+    if (this.btnStart) {
+      this.btnStart.textContent = this.isPaused ? '▶ Продолжить' : '▶ Играть';
+    }
+    if (this.btnRestartPause) {
+      this.btnRestartPause.classList.toggle('visible', this.isPaused);
+    }
+
     // 1. Home Hero Pill
     if (this.homeHeroAvatar) {
       this.homeHeroAvatar.src = `${assetBase}${activeSkin.avatarPath}`;
@@ -824,11 +1003,12 @@ export class DicefestArkanoidElement extends HTMLElement {
       this.charsHeaderCount.textContent = `${unlockedCount}/${totalCount}`;
     }
 
-    // 3. Characters List (Locked heroes stay hidden behind silhouette '?'!)
+    // 3. Characters List (Locked heroes stay hidden behind silhouette '?', unlocked use radio circles!)
     if (this.charsListEl) {
+      const selectedId = this.pendingSkinId || this.activeSkinId;
       this.charsListEl.innerHTML = CHARACTER_SKINS.map((skin) => {
         const unlocked = isSkinUnlocked(skin, progress);
-        const isActive = unlocked && skin.id === this.activeSkinId;
+        const isSelected = unlocked && skin.id === selectedId;
         if (!unlocked) {
           const pct = Math.min(100, Math.round((progress / Math.max(1, skin.unlockScore)) * 100));
           return `
@@ -852,7 +1032,14 @@ export class DicefestArkanoidElement extends HTMLElement {
         }
 
         return `
-          <button type="button" class="char-row unlocked${isActive ? ' active' : ''}" data-select-skin="${skin.id}" data-skin-id="${skin.id}">
+          <button
+            type="button"
+            role="radio"
+            aria-checked="${isSelected ? 'true' : 'false'}"
+            class="char-row unlocked${isSelected ? ' active' : ''}"
+            data-pick-skin="${skin.id}"
+            data-skin-id="${skin.id}"
+          >
             <img class="char-avatar" src="${assetBase}${skin.avatarPath}" alt="${skin.name}" />
             <div class="char-info">
               <div class="char-top-line">
@@ -861,10 +1048,19 @@ export class DicefestArkanoidElement extends HTMLElement {
               </div>
               <div class="char-desc">${skin.perkDesc}</div>
             </div>
-            <span class="char-select-badge">${isActive ? '✓' : 'Выбрать'}</span>
+            <span class="char-radio${isSelected ? ' checked' : ''}" aria-hidden="true"></span>
           </button>
         `;
       }).join('');
+    }
+
+    if (this.btnCharsConfirm) {
+      if (this.isPaused) {
+        this.btnCharsConfirm.textContent =
+          this.pendingSkinId !== this.activeSkinId ? 'Принять и продолжить' : 'Продолжить';
+      } else {
+        this.btnCharsConfirm.textContent = 'Принять';
+      }
     }
 
     // 4. Leaderboard
