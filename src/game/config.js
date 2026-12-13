@@ -8,15 +8,12 @@ export const ARENA = {
   top: 14,
   bottom: GAME_HEIGHT,
   floorY: GAME_HEIGHT - 12,
-  touchPadHeight: 0,
 };
 
-export function setArenaHeight(height, touchPadHeight = 0) {
+export function setArenaHeight(height) {
   const clampedH = Math.max(GAME_HEIGHT, Math.min(GAME_MAX_HEIGHT, Math.round(height)));
-  const clampedPad = Math.max(0, Math.min(84, Math.round(touchPadHeight)));
   ARENA.bottom = clampedH;
-  ARENA.touchPadHeight = clampedPad;
-  ARENA.floorY = clampedH - 12 - clampedPad;
+  ARENA.floorY = clampedH - 12;
   return ARENA;
 }
 

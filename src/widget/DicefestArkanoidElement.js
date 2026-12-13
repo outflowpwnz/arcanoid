@@ -57,7 +57,6 @@ export class DicefestArkanoidElement extends HTMLElement {
     this._onExit = null;
     this._onKeyDown = this.handleGlobalKeyDown.bind(this);
     this._lastArenaH = GAME_HEIGHT;
-    this._lastTouchPadH = 0;
   }
 
   get onLogin() {
@@ -454,7 +453,7 @@ export class DicefestArkanoidElement extends HTMLElement {
                       <div class="howto-title">Управление</div>
                       <p class="howto-text">
                         <strong>ПК:</strong> мышь или клавиши A/D / стрелки · Пробел или клик — бросок · Esc — пауза.<br/>
-                        <strong>Телефон:</strong> веди пальцем по нижней зоне экрана · тап — бросок.
+                        <strong>Телефон:</strong> зажми и води пальцем в любом месте экрана · тап — бросок.
                       </p>
                     </div>
 
@@ -618,22 +617,20 @@ export class DicefestArkanoidElement extends HTMLElement {
 
     if (ratio > baseRatio + 0.03) {
       const targetH = Math.min(GAME_MAX_HEIGHT, Math.max(GAME_HEIGHT, Math.round(GAME_WIDTH * ratio)));
-      const touchPadH = targetH >= 770 ? 54 : targetH >= 715 ? 28 : 0;
-      return { height: targetH, touchPadHeight: touchPadH };
+      return { height: targetH };
     }
-    return { height: GAME_HEIGHT, touchPadHeight: 0 };
+    return { height: GAME_HEIGHT };
   }
 
   syncResponsiveArena() {
     const stageWrap = this.shadowRoot.getElementById('stage-wrap');
     if (!stageWrap) return;
-    const { height, touchPadHeight } = this.computeResponsiveArenaSize(stageWrap);
-    if (height !== this._lastArenaH || touchPadHeight !== this._lastTouchPadH) {
+    const { height } = this.computeResponsiveArenaSize(stageWrap);
+    if (height !== this._lastArenaH) {
       this._lastArenaH = height;
-      this._lastTouchPadH = touchPadHeight;
-      setArenaHeight(height, touchPadHeight);
+      setArenaHeight(height);
       if (this.scene) {
-        this.scene.resizeArena(height, touchPadHeight);
+        this.scene.resizeArena(height);
       }
     }
     if (this.game && this.game.scale) {
@@ -644,10 +641,10 @@ export class DicefestArkanoidElement extends HTMLElement {
   initPhaser() {
     const mountEl = this.shadowRoot.getElementById('phaser-mount');
     const stageWrap = this.shadowRoot.getElementById('stage-wrap');
+    const shellEl = this.shadowRoot.getElementById('widget-shell');
     const initialSize = this.computeResponsiveArenaSize(stageWrap);
     this._lastArenaH = initialSize.height;
-    this._lastTouchPadH = initialSize.touchPadHeight;
-    setArenaHeight(initialSize.height, initialSize.touchPadHeight);
+    setArenaHeight(initialSize.height);
 
     this.game = new Phaser.Game({
       type: Phaser.AUTO,
@@ -668,6 +665,7 @@ export class DicefestArkanoidElement extends HTMLElement {
     this.game.registry.set('assetBase', this.getAssetBase());
     this.game.registry.set('skinId', this.activeSkinId);
     this.game.registry.set('stageEl', stageWrap);
+    this.game.registry.set('inputSurfaceEl', shellEl || stageWrap);
 
     this.game.events.on('arkanoid-ready', (scene) => {
       this.scene = scene;

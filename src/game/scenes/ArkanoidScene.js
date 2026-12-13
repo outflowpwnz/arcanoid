@@ -38,6 +38,9 @@ export class ArkanoidScene extends Phaser.Scene {
     this.pointerActive = false;
     this.pointerDownPos = null;
     this.activeTouchPointerId = null;
+    this.usingPointerEventsForTouch = false;
+    this.lastTouchGameX = null;
+    this.touchDragTargetX = null;
     this.domInputCleanup = null;
     this.runStartedAt = 0;
     this.widgetPaused = false;
@@ -90,7 +93,6 @@ export class ArkanoidScene extends Phaser.Scene {
     this.ballMeta = this.cache.json.get('d20-ball-meta');
 
     this.backdropGfx = null;
-    this.touchZoneLabel = null;
     this.drawBackdrop();
 
     this.brickGrid = new BrickGrid(this);
@@ -129,8 +131,8 @@ export class ArkanoidScene extends Phaser.Scene {
     this.game.events.emit('arkanoid-ready', this);
   }
 
-  resizeArena(newHeight, touchPadHeight = 0) {
-    setArenaHeight(newHeight, touchPadHeight);
+  resizeArena(newHeight) {
+    setArenaHeight(newHeight);
     if (this.scale && (this.scale.height !== ARENA.bottom || this.scale.width !== GAME_WIDTH)) {
       this.scale.setGameSize(GAME_WIDTH, ARENA.bottom);
       this.scale.refresh();
@@ -272,32 +274,6 @@ export class ArkanoidScene extends Phaser.Scene {
     g.fillRect(ARENA.left + 2, ARENA.floorY - 4, ARENA.right - ARENA.left - 4, 16);
     g.lineStyle(2, 0x5641a6, 0.6);
     g.lineBetween(ARENA.left + 4, ARENA.floorY - 4, ARENA.right - 4, ARENA.floorY - 4);
-
-    // Subtle bottom touch control zone on tall mobile screens (so finger doesn't cover the hero)
-    if (ARENA.touchPadHeight >= 24) {
-      const padTop = ARENA.floorY + 14;
-      const padH = Math.max(20, totalH - padTop - 4);
-      g.fillStyle(0x161031, 0.72);
-      g.fillRect(ARENA.left + 6, padTop, ARENA.right - ARENA.left - 12, padH);
-      g.lineStyle(1, 0x4c369e, 0.45);
-      g.strokeRect(ARENA.left + 6, padTop, ARENA.right - ARENA.left - 12, padH);
-
-      if (!this.touchZoneLabel) {
-        this.touchZoneLabel = this.add
-          .text(GAME_WIDTH / 2, padTop + padH / 2, '◀  ВОДИ ПАЛЬЦЕМ ЗДЕСЬ  ▶', {
-            fontFamily: 'monospace',
-            fontSize: '12px',
-            fontStyle: 'bold',
-            color: '#9b8bd4',
-          })
-          .setOrigin(0.5)
-          .setDepth(5);
-      } else {
-        this.touchZoneLabel.setPosition(GAME_WIDTH / 2, padTop + padH / 2).setVisible(true);
-      }
-    } else if (this.touchZoneLabel) {
-      this.touchZoneLabel.setVisible(false);
-    }
   }
 
   setupInputs() {
@@ -315,11 +291,15 @@ export class ArkanoidScene extends Phaser.Scene {
       }
     });
 
-    // Use native DOM pointer + touch listeners directly inside Shadow DOM so mobile swipes
-    // and mouse movement never break due to Phaser's window-level event.target retargeting.
+    // Use native DOM pointer + touch listeners directly inside Shadow DOM across the whole
+    // widget surface so full-screen mobile swipes work reliably while the finger is held down.
     const canvas = this.game && this.game.canvas;
-    const stageEl = this.registry.get('stageEl') || (canvas && canvas.parentElement) || canvas;
-    if (!stageEl || !canvas) return;
+    const surfaceEl =
+      this.registry.get('inputSurfaceEl') ||
+      this.registry.get('stageEl') ||
+      (canvas && canvas.parentElement) ||
+      canvas;
+    if (!surfaceEl || !canvas) return;
 
     const toGameCoords = (clientX, clientY) => {
       const rect = canvas.getBoundingClientRect();
@@ -337,10 +317,54 @@ export class ArkanoidScene extends Phaser.Scene {
         return false;
       }
       const t = evt.target;
-      if (t instanceof Element && t.closest('.overlay')) {
+      if (t instanceof Element && (t.closest('.overlay') || t.closest('button'))) {
         return false;
       }
       return true;
+    };
+
+    const beginTouchDrag = (pos) => {
+      this.pointerActive = true;
+      this.lastTouchGameX = pos.x;
+      this.touchDragTargetX = this.player ? this.player.sprite.x : pos.x;
+      this.pointerDownPos = {
+        x: pos.x,
+        y: pos.y,
+        time: performance.now(),
+        pointerType: 'touch',
+      };
+    };
+
+    const moveTouchDrag = (pos) => {
+      if (this.lastTouchGameX === null) {
+        this.lastTouchGameX = pos.x;
+        this.touchDragTargetX = this.player ? this.player.sprite.x : pos.x;
+      }
+      const dx = pos.x - this.lastTouchGameX;
+      this.lastTouchGameX = pos.x;
+      const bounds = this.player ? this.player.getHorizontalBounds() : { minX: ARENA.left, maxX: ARENA.right };
+      const base = this.touchDragTargetX !== null ? this.touchDragTargetX : this.player.sprite.x;
+      this.touchDragTargetX = Phaser.Math.Clamp(base + dx, bounds.minX, bounds.maxX);
+      this.pointerTargetX = this.touchDragTargetX;
+    };
+
+    const endTouchDrag = (pos, checkTapLaunch = true) => {
+      const down = this.pointerDownPos;
+      this.pointerActive = false;
+      this.pointerTargetX = null;
+      this.lastTouchGameX = null;
+      this.touchDragTargetX = null;
+      this.pointerDownPos = null;
+      this.activeTouchPointerId = null;
+
+      if (checkTapLaunch && !this.isEffectivelyPaused() && this.phase === 'serving' && down && pos) {
+        const dist = Math.hypot(pos.x - down.x, pos.y - down.y);
+        const elapsed = performance.now() - down.time;
+        // Quick tap launches; dragging/swiping anywhere on screen only moves while held
+        if (dist < 24 && elapsed < 320) {
+          this.launchBall();
+        }
+      }
     };
 
     const onPointerDown = (evt) => {
@@ -348,36 +372,41 @@ export class ArkanoidScene extends Phaser.Scene {
       if (evt.pointerType === 'mouse' && evt.button !== 0) return;
 
       const pos = toGameCoords(evt.clientX, evt.clientY);
+
+      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
+        this.usingPointerEventsForTouch = true;
+        this.activeTouchPointerId = evt.pointerId;
+        beginTouchDrag(pos);
+        if (typeof surfaceEl.setPointerCapture === 'function') {
+          try {
+            surfaceEl.setPointerCapture(evt.pointerId);
+          } catch (_err) {
+            // ignore synthetic events without active pointerId
+          }
+        }
+        return;
+      }
+
+      // Desktop mouse click
       this.pointerActive = true;
       this.pointerTargetX = pos.x;
       this.pointerDownPos = {
         x: pos.x,
         y: pos.y,
         time: performance.now(),
-        pointerType: evt.pointerType || 'mouse',
+        pointerType: 'mouse',
       };
-
-      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
-        this.activeTouchPointerId = evt.pointerId;
-        if (typeof stageEl.setPointerCapture === 'function') {
-          try {
-            stageEl.setPointerCapture(evt.pointerId);
-          } catch (_err) {
-            // ignore synthetic events without active pointerId
-          }
-        }
-      }
     };
 
     const onPointerMove = (evt) => {
       if (!isInteractivePlayfieldEvent(evt)) return;
 
       if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
-        if (this.activeTouchPointerId !== null && evt.pointerId !== this.activeTouchPointerId) {
+        if (this.activeTouchPointerId === null || evt.pointerId !== this.activeTouchPointerId) {
           return;
         }
         const pos = toGameCoords(evt.clientX, evt.clientY);
-        this.pointerTargetX = pos.x;
+        moveTouchDrag(pos);
         return;
       }
 
@@ -391,16 +420,18 @@ export class ArkanoidScene extends Phaser.Scene {
         if (this.activeTouchPointerId !== null && evt.pointerId !== this.activeTouchPointerId) {
           return;
         }
-        this.activeTouchPointerId = null;
-        if (typeof stageEl.releasePointerCapture === 'function') {
+        if (typeof surfaceEl.releasePointerCapture === 'function') {
           try {
-            if (stageEl.hasPointerCapture && stageEl.hasPointerCapture(evt.pointerId)) {
-              stageEl.releasePointerCapture(evt.pointerId);
+            if (surfaceEl.hasPointerCapture && surfaceEl.hasPointerCapture(evt.pointerId)) {
+              surfaceEl.releasePointerCapture(evt.pointerId);
             }
           } catch (_err) {
             // ignore
           }
         }
+        const pos = toGameCoords(evt.clientX, evt.clientY);
+        endTouchDrag(pos, true);
+        return;
       }
 
       if (this.isEffectivelyPaused()) {
@@ -414,7 +445,6 @@ export class ArkanoidScene extends Phaser.Scene {
       if (this.phase === 'serving' && this.pointerDownPos) {
         const dist = Math.hypot(pos.x - this.pointerDownPos.x, pos.y - this.pointerDownPos.y);
         const elapsed = performance.now() - this.pointerDownPos.time;
-        // Tap / click launches; dragging or swiping to aim does NOT accidentally launch
         if (dist < 24 && elapsed < 320) {
           this.launchBall();
         }
@@ -423,68 +453,66 @@ export class ArkanoidScene extends Phaser.Scene {
     };
 
     const onPointerCancel = (evt) => {
-      if (evt.pointerId === this.activeTouchPointerId) {
-        this.activeTouchPointerId = null;
+      if (evt.pointerType === 'touch' || evt.pointerType === 'pen') {
+        if (this.activeTouchPointerId === null || evt.pointerId === this.activeTouchPointerId) {
+          endTouchDrag(null, false);
+        }
+        return;
       }
       this.pointerActive = false;
       this.pointerDownPos = null;
     };
 
-    // Touch fallback & scroll/back-swipe prevention on iOS Safari / Android Chrome
+    // Always block page scroll / browser back-swipe during active touch play,
+    // and provide fallback tracking if Pointer Events didn't fire for touch.
     const onTouchStart = (evt) => {
       if (!isInteractivePlayfieldEvent(evt)) return;
       if (evt.cancelable) evt.preventDefault();
+      if (this.usingPointerEventsForTouch) return;
       const touch = evt.changedTouches && evt.changedTouches[0];
       if (!touch) return;
-      const pos = toGameCoords(touch.clientX, touch.clientY);
-      this.pointerActive = true;
-      this.pointerTargetX = pos.x;
-      if (!this.pointerDownPos) {
-        this.pointerDownPos = { x: pos.x, y: pos.y, time: performance.now(), pointerType: 'touch' };
-      }
+      beginTouchDrag(toGameCoords(touch.clientX, touch.clientY));
     };
 
     const onTouchMove = (evt) => {
       if (!isInteractivePlayfieldEvent(evt)) return;
       if (evt.cancelable) evt.preventDefault();
+      if (this.usingPointerEventsForTouch) return;
       const touch = evt.touches && evt.touches[0];
       if (!touch) return;
-      const pos = toGameCoords(touch.clientX, touch.clientY);
-      this.pointerTargetX = pos.x;
+      moveTouchDrag(toGameCoords(touch.clientX, touch.clientY));
     };
 
     const onTouchEnd = (evt) => {
-      if (!isInteractivePlayfieldEvent(evt)) return;
+      if (this.usingPointerEventsForTouch) return;
       const touch = evt.changedTouches && evt.changedTouches[0];
-      if (!touch) return;
-      const pos = toGameCoords(touch.clientX, touch.clientY);
-      if (this.phase === 'serving' && this.pointerDownPos) {
-        const dist = Math.hypot(pos.x - this.pointerDownPos.x, pos.y - this.pointerDownPos.y);
-        const elapsed = performance.now() - this.pointerDownPos.time;
-        if (dist < 24 && elapsed < 320) {
-          this.launchBall();
-        }
-      }
-      this.pointerActive = false;
-      this.pointerDownPos = null;
+      const pos = touch ? toGameCoords(touch.clientX, touch.clientY) : null;
+      endTouchDrag(pos, true);
     };
 
-    stageEl.addEventListener('pointerdown', onPointerDown);
-    stageEl.addEventListener('pointermove', onPointerMove);
-    stageEl.addEventListener('pointerup', onPointerUp);
-    stageEl.addEventListener('pointercancel', onPointerCancel);
-    stageEl.addEventListener('touchstart', onTouchStart, { passive: false });
-    stageEl.addEventListener('touchmove', onTouchMove, { passive: false });
-    stageEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    const onTouchCancel = () => {
+      if (this.usingPointerEventsForTouch) return;
+      endTouchDrag(null, false);
+    };
+
+    surfaceEl.addEventListener('pointerdown', onPointerDown);
+    surfaceEl.addEventListener('pointermove', onPointerMove);
+    surfaceEl.addEventListener('pointerup', onPointerUp);
+    surfaceEl.addEventListener('pointercancel', onPointerCancel);
+    surfaceEl.addEventListener('touchstart', onTouchStart, { passive: false });
+    surfaceEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    surfaceEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    surfaceEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     const cleanup = () => {
-      stageEl.removeEventListener('pointerdown', onPointerDown);
-      stageEl.removeEventListener('pointermove', onPointerMove);
-      stageEl.removeEventListener('pointerup', onPointerUp);
-      stageEl.removeEventListener('pointercancel', onPointerCancel);
-      stageEl.removeEventListener('touchstart', onTouchStart);
-      stageEl.removeEventListener('touchmove', onTouchMove);
-      stageEl.removeEventListener('touchend', onTouchEnd);
+      surfaceEl.removeEventListener('pointerdown', onPointerDown);
+      surfaceEl.removeEventListener('pointermove', onPointerMove);
+      surfaceEl.removeEventListener('pointerup', onPointerUp);
+      surfaceEl.removeEventListener('pointercancel', onPointerCancel);
+      surfaceEl.removeEventListener('touchstart', onTouchStart);
+      surfaceEl.removeEventListener('touchmove', onTouchMove);
+      surfaceEl.removeEventListener('touchend', onTouchEnd);
+      surfaceEl.removeEventListener('touchcancel', onTouchCancel);
     };
 
     this.domInputCleanup = cleanup;

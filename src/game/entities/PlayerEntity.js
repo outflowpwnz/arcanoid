@@ -282,6 +282,16 @@ export class PlayerEntity {
     this.syncPaddleTransform();
   }
 
+  getHorizontalBounds() {
+    const halfPaddle = (this.currentWidthLogical * this.scale) / 2;
+    const halfBody = (this.meta.frameWidth * 0.36) * this.scale;
+    const halfSpan = Math.max(halfPaddle, halfBody);
+    return {
+      minX: ARENA.left + halfSpan,
+      maxX: ARENA.right - halfSpan,
+    };
+  }
+
   update(dtSec, input) {
     // Tick timed buff/debuff modifiers ONLY when active gameplay is running
     const tickModifiers = input.tickModifiers !== false;
