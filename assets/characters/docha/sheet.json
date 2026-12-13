@@ -1,0 +1,100 @@
+{
+  "frameWidth": 48,
+  "frameHeight": 64,
+  "defaultScale": 2.0,
+  "columns": 8,
+  "rows": 4,
+  "origin": {
+    "x": 0.5,
+    "y": 0.9375
+  },
+  "paddle": {
+    "offsetX": 0,
+    "offsetY": -52.5,
+    "baseWidth": 54,
+    "minWidth": 30,
+    "maxWidth": 84,
+    "height": 9,
+    "capWidth": 8,
+    "frameOffsetsY": {
+      "idle": [
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5
+      ],
+      "run": [
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5,
+        -52.5
+      ],
+      "hurt": [
+        -50.5,
+        -54.5,
+        -53.5,
+        -51.5
+      ],
+      "defeat": [
+        -49.5,
+        -42.5,
+        -22.5,
+        -21.5
+      ]
+    }
+  },
+  "animations": {
+    "idle": {
+      "row": 0,
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "frameRate": 6,
+      "repeat": -1
+    },
+    "run": {
+      "row": 1,
+      "frames": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "frameRate": 12,
+      "repeat": -1
+    },
+    "hurt": {
+      "row": 2,
+      "frames": [
+        16,
+        17,
+        18,
+        19
+      ],
+      "frameRate": 9,
+      "repeat": 0
+    },
+    "defeat": {
+      "row": 3,
+      "frames": [
+        24,
+        25,
+        26,
+        27
+      ],
+      "frameRate": 7,
+      "repeat": 0
+    }
+  }
+}

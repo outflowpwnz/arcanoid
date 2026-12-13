@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Dicefest Arkanoid — Виджет для сайта</title>
+    <link rel="icon" type="image/png" href="./assets/ui/launcher-icon.png" />
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: #f4f5f8;
+        color: #1e1b2e;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      }
+      .demo-site-header {
+        background: #1b1538;
+        color: #fff;
+        padding: 18px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 3px solid #8b5cf6;
+      }
+      .demo-brand {
+        font-family: monospace;
+        font-size: 18px;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+      }
+      .demo-brand span { color: #facc15; }
+      .demo-badge {
+        font-size: 12px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(139, 92, 246, 0.25);
+        border: 1px solid rgba(196, 181, 253, 0.4);
+        color: #ddd6fe;
+      }
+      .demo-page {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 28px 20px 100px;
+      }
+      .demo-hero {
+        background: #fff;
+        border-radius: 16px;
+        padding: 26px 24px;
+        box-shadow: 0 8px 24px rgba(27, 21, 56, 0.08);
+        border: 1px solid #e6e2f5;
+        margin-bottom: 22px;
+      }
+      .demo-hero h1 {
+        margin: 0 0 10px;
+        font-size: 26px;
+      }
+      .demo-hero p {
+        margin: 0;
+        color: #554f6b;
+        line-height: 1.55;
+      }
+      .demo-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px;
+      }
+      .demo-card {
+        background: #fff;
+        border-radius: 14px;
+        padding: 18px;
+        border: 1px solid #e6e2f5;
+        box-shadow: 0 4px 14px rgba(27, 21, 56, 0.05);
+      }
+      .demo-card h3 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+      .demo-card p {
+        margin: 0;
+        font-size: 13px;
+        color: #665f80;
+        line-height: 1.45;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="demo-site-header">
+      <div class="demo-brand">DICE<span>FEST</span> · DEMO SITE</div>
+      <span class="demo-badge">Стенд интеграции Битрикс</span>
+    </header>
+
+    <main class="demo-page">
+      <section class="demo-hero">
+        <h1>Виджет Арканоида поверх сайта</h1>
+        <p>
+          Игра свёрнута в парящую пиксель-арт кнопку в углу экрана — её можно
+          <strong>перетаскивать или перекидывать</strong> в любой из 4 углов.
+          Нажми на кнопку, чтобы развернуть игру на весь экран, а кнопка «Выход» в меню свернёт её обратно.
+        </p>
+      </section>
+
+      <section class="demo-grid">
+        <article class="demo-card">
+          <h3>Подключение одним тегом</h3>
+          <p><code>&lt;dicefest-arkanoid season-id="2026-spring"&gt;&lt;/dicefest-arkanoid&gt;</code> — полная изоляция стилей через Shadow DOM.</p>
+        </article>
+        <article class="demo-card">
+          <h3>Коллбэк авторизации</h3>
+          <p>Передайте <code>widget.onLogin</code> или слушайте <code>login-request</code>, чтобы открыть стандартную авторизацию Битрикс.</p>
+        </article>
+        <article class="demo-card">
+          <h3>Нулевая нагрузка в фоне</h3>
+          <p>Пока кнопка свёрнута, игровой движок Phaser не грузит CPU/WebGL и не мешает кликать по странице.</p>
+        </article>
+      </section>
+    </main>
+
+    <dicefest-arkanoid
+      id="game-widget"
+      season-id="2026-spring"
+      asset-base="./assets/"
+    ></dicefest-arkanoid>
+
+    <script src="./vendor/phaser.min.js"></script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
